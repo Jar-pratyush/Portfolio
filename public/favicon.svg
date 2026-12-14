@@ -1,1 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0B0F0E"/><text x="11" y="43" font-family="monospace" font-size="30" font-weight="700" fill="#E6EDE9">pr</text><circle cx="52" cy="40" r="4" fill="#3DDC97"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="10" fill="#13233D"/><polyline points="8,44 20,44 26,14 34,40 44,44 56,44" fill="none" stroke="#E4ECF5" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="34" cy="40" r="5" fill="#1F4FD1"/></svg>

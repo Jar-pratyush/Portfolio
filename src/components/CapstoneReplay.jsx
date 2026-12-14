@@ -1,12 +1,10 @@
 import { useEffect, useReducer, useMemo } from 'react'
 import { all_episodes, managed_svcs, scenario_info, tile_faults, auto_cycle } from '../data/capstone.js'
-import { capstone_stack, team_repo } from '../data/content.js'
 import { use_in_view, wants_less_motion } from '../hooks/use_in_view.js'
+import LatencyTrace from './LatencyTrace.jsx'
 
 const TICK_MS = 850
-const BAR_SLOTS = 23
-// log10(6000) is the top of the chart, slowest tick we have is ~5 s
-const LOG_TOP = Math.log10(6000)
+const TRACE_SLOTS = 23
 
 const start_state = { ep_key: 'f1', tick_idx: 0, is_playing: true, user_clicked: false, rest_cnt: 0, cycle_pos: 0 }
 
@@ -55,6 +53,10 @@ export default function CapstoneReplay() {
   const [st, dispatch] = useReducer(replay_reducer, start_state)
   const less_motion = useMemo(() => wants_less_motion(), [])
 
+  useEffect(() => {
+    if (less_motion) dispatch({ type: 'run', key: start_state.ep_key, instant: true })
+  }, [less_motion])
+
   // only tick when the section is on screen and the tab is open
   useEffect(() => {
     if (!in_view) return
@@ -83,185 +85,123 @@ export default function CapstoneReplay() {
     if (act_i < 0 && tk[1]) act_i = i
   })
 
-  // latency bars, log scale so the 5 s spike and the 20 ms baseline both fit
-  const bar_list = []
-  for (let b = 0; b < BAR_SLOTS; b++) {
-    if (b < st.tick_idx && b < ticks.length) {
-      const v = Math.max(3, ticks[b][2])
-      const h_pct = Math.max(4, Math.min(100, Math.round((Math.log10(v) / LOG_TOP) * 100)))
-      bar_list.push({ h_pct, is_ok: ticks[b][5] === 1, is_lead: ticks[b][0] === 'l', is_inj: b === inj_i })
-    } else {
-      bar_list.push(null)
-    }
-  }
-
   // event stream, built from the ticks played so far
   let log_lines = []
   let breached = false
   for (let x = 0; x < st.tick_idx && x < ticks.length; x++) {
     const r = ticks[x]
     const ts = `t=${(x + 1) * 20}s`
-    if (x === 0) log_lines.push({ ts, src: 'locust', msg: `30 users · ${r[4]} req/s baseline` })
+    if (x === 0) log_lines.push({ ts, src: 'locust', msg: `30 users, ${r[4]} req/s baseline` })
     if (x === inj_i && sc.inject_msg) log_lines.push({ ts, src: 'chaos', msg: sc.inject_msg })
     if (x === inj_i && st.ep_key === 'null') log_lines.push({ ts, src: 'chaos', msg: 'control: nothing injected' })
     if (inj_i >= 0 && x >= inj_i && !r[5] && !breached) {
       breached = true
-      log_lines.push({ ts, src: 'prom', msg: `SLA breach · p95 ${r[2].toLocaleString('en-US')} ms · ${Math.round(r[3] * 100)}% failed` })
+      log_lines.push({ ts, src: 'prom', msg: `SLA breach, p95 ${r[2].toLocaleString('en-US')} ms, ${Math.round(r[3] * 100)}% failed` })
     }
-    if (x === inj_i + 1 && st.ep_key === 'f2cur') log_lines.push({ ts, src: 'prom', msg: `throttle 100% · p95 ${r[2]} ms, under the SLA` })
+    if (x === inj_i + 1 && st.ep_key === 'f2cur') log_lines.push({ ts, src: 'prom', msg: `throttle 100%, p95 ${r[2]} ms, under the SLA` })
     if (r[1]) log_lines.push({ ts, src: 'agent', msg: r[1] })
-    if (x === sc.rec_tick) log_lines.push({ ts, src: 'healthy', msg: `3 healthy ticks · recovered in ${ep.mttr} s` })
+    if (x === sc.rec_tick) log_lines.push({ ts, src: 'healthy', msg: `3 healthy ticks, recovered in ${ep.mttr} s` })
   }
-  if (is_done && st.ep_key === 'f2cur') log_lines.push({ ts: 't=460s', src: 'eval', msg: 'no action in 18 ticks · censored at 360 s' })
-  if (is_done && st.ep_key === 'null') log_lines.push({ ts: 't=220s', src: 'agent', msg: 'no action taken · correct' })
+  if (is_done && st.ep_key === 'f2cur') log_lines.push({ ts: 't=460s', src: 'eval', msg: 'no action in 18 ticks, censored at 360 s' })
+  if (is_done && st.ep_key === 'null') log_lines.push({ ts: 't=220s', src: 'agent', msg: 'no action taken, correct' })
   log_lines = log_lines.slice(-7)
 
   // what stage of the loop we're in right now
   let stage_n = -1
-  let chip_txt = '● steady state'
+  let chip_txt = 'Steady state'
   let chip_cls = 'chip_ok'
   if (inj_i >= 0 && cur_i >= inj_i) {
-    if (st.ep_key === 'null') { chip_txt = '● no fault · watching' }
-    else if (sc.rec_tick >= 0 && cur_i >= sc.rec_tick) { stage_n = 4; chip_txt = '● recovered' }
-    else if (act_i >= 0 && cur_i === act_i) { stage_n = 2; chip_txt = '◆ agent acting'; chip_cls = 'chip_agent' }
-    else if (act_i >= 0 && cur_i > act_i) { stage_n = 3; chip_txt = '◆ recovering'; chip_cls = 'chip_agent' }
-    else if (cur_i === inj_i) { stage_n = 0; chip_txt = '▲ fault injected'; chip_cls = 'chip_bad' }
-    else if (!cur[5]) { stage_n = 1; chip_txt = '▲ SLA breached'; chip_cls = 'chip_warn' }
-    else { stage_n = 1; chip_txt = sc.is_miss ? '▲ fault active · unnoticed' : '▲ degrading'; chip_cls = 'chip_warn' }
+    if (st.ep_key === 'null') { chip_txt = 'No fault, agent watching' }
+    else if (sc.rec_tick >= 0 && cur_i >= sc.rec_tick) { stage_n = 4; chip_txt = 'Recovered'; chip_cls = 'chip_healed' }
+    else if (act_i >= 0 && cur_i === act_i) { stage_n = 2; chip_txt = 'Agent acting'; chip_cls = 'chip_agent' }
+    else if (act_i >= 0 && cur_i > act_i) { stage_n = 3; chip_txt = 'Recovering'; chip_cls = 'chip_agent' }
+    else if (cur_i === inj_i) { stage_n = 0; chip_txt = 'Fault injected'; chip_cls = 'chip_fault' }
+    else if (!cur[5]) { stage_n = 1; chip_txt = 'SLA breached'; chip_cls = 'chip_fault' }
+    else { stage_n = 1; chip_txt = sc.is_miss ? 'Fault active, not noticed' : 'Degrading'; chip_cls = 'chip_fault' }
   }
   const stage_names = ['Fault injected', 'Telemetry degrades', 'Agent decides', 'Kubernetes patch', 'Recovered']
-  const stage_cls = ['stage_bad', 'stage_warn', 'stage_agent', 'stage_agent', 'stage_ok']
+  const stage_cls = ['stage_fault', 'stage_fault', 'stage_agent', 'stage_agent', 'stage_healed']
 
   const tile_ctx = { ep_key: st.ep_key, cur_i, inj_i, rec_i: sc.rec_tick, act_now: cur[1] }
 
   return (
-    <section id="flagship" ref={sec_ref} className="sec_block reveal_up">
-      <div className="chip_row">
-        <span className="pill pill_live">● Evaluated on the live cluster · Oct 2026</span>
-        <span className="pill">B.Tech capstone</span>
-        <span className="pill">Team of 4</span>
-        <span className="pill">Role: Principal Architect</span>
+    <div ref={sec_ref} id="replay" className="replay">
+      <div className="replay_head">
+        <span className="replay_title">Recorded on the live cluster: {sc.title.split(' · ').join(', ')}</span>
+        <span className={'phase_chip ' + chip_cls} aria-live={st.user_clicked ? 'polite' : 'off'}>{chip_txt}</span>
       </div>
-      <h2 className="flag_title">Self-Healing Cloud Infrastructure using RL</h2>
-      <p className="flag_lead">An RL agent watches a live microservices cluster, detects degradation from real telemetry, and acts to recover from injected failures without a human in the loop.</p>
-      <p className="flag_cta"><strong>Break it yourself.</strong> Pick a fault on any service the agent manages and replay what the trained agent actually did when that fault hit the real cluster.</p>
 
-      <div className="console_box">
-        <div className="console_head">
-          <span className="muted_txt">recorded from the real cluster · {sc.title}</span>
-          <span className={'phase_chip ' + chip_cls}>{chip_txt}</span>
+      <LatencyTrace ticks={ticks} shown_n={shown_n} inj_i={st.ep_key === 'null' ? -1 : inj_i} act_i={act_i} rec_i={sc.rec_tick} slots={TRACE_SLOTS} />
+
+      <dl className="read_row">
+        <div><dt>p95 latency</dt><dd>{cur[2].toLocaleString('en-US')} ms</dd></div>
+        <div><dt>Failed requests</dt><dd>{Math.round(cur[3] * 1000) / 10}%</dd></div>
+        <div><dt>Requests per second</dt><dd>{cur[4]}</dd></div>
+        <div><dt>Time</dt><dd>{shown_n * 20} s</dd></div>
+      </dl>
+
+      <p className="break_prompt">Pick a fault to replay what the trained agent did when it hit the real cluster.</p>
+      <div className="tile_grid">
+        {managed_svcs.map((svc_name, j) => {
+          const svc_vals = cur[7][j]
+          const { status_txt, look_cls } = tile_look(svc_name, svc_vals, tile_ctx)
+          const thr_pct = Math.round(svc_vals[2] * 100)
+          return (
+            <div key={svc_name} className={'svc_tile ' + look_cls}>
+              <div className="tile_name">{svc_name.replace(/service$/, '')}<wbr />{svc_name.endsWith('service') ? 'service' : ''}</div>
+              <div className="tile_meta">{svc_vals[1]} of {svc_vals[0]} ready</div>
+              <div className="tile_status">{status_txt}</div>
+              <div className="cpu_track" aria-hidden="true">
+                <div className="cpu_fill" style={{ width: thr_pct + '%' }} />
+              </div>
+              <div className="fault_btns">
+                {tile_faults[svc_name].map(([f_key, f_label]) => (
+                  <button
+                    key={f_key}
+                    type="button"
+                    className="fault_btn"
+                    aria-label={`${f_label} on ${svc_name}`}
+                    aria-pressed={f_key === st.ep_key}
+                    onClick={() => run_ep(f_key)}
+                  >
+                    {f_label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      <div className="other_svcs">
+        <span>Checkout, payment, shipping, email, recommendation and ad keep running but aren&rsquo;t managed by the agent.</span>
+        <button type="button" className="fault_btn" aria-pressed={st.ep_key === 'null'} onClick={() => run_ep('null')}>
+          Control run: inject nothing
+        </button>
+      </div>
+
+      <div className="replay_body">
+        <div className="log_list">
+          {log_lines.map((ln, i) => (
+            <div key={st.ep_key + i} className="log_line">
+              <span className="log_ts">{ln.ts}</span>
+              <span className={'log_src src_' + ln.src}>{ln.src}</span>
+              <span className="log_msg">{ln.msg}</span>
+            </div>
+          ))}
         </div>
-
-        <div className="tile_area">
-          <div className="tile_grid">
-            {managed_svcs.map((svc_name, j) => {
-              const svc_vals = cur[7][j]
-              const { status_txt, look_cls } = tile_look(svc_name, svc_vals, tile_ctx)
-              const thr_pct = Math.round(svc_vals[2] * 100)
+        <div className="replay_side">
+          <ol className="stage_strip" aria-label="Recovery loop">
+            {stage_names.map((nm, q) => {
+              const lit = q === stage_n || (stage_n === 2 && q === 3)
               return (
-                <div key={svc_name} className={'svc_tile ' + look_cls}>
-                  <div className="tile_top">
-                    <span className="tile_name">{svc_name}</span>
-                    <span className="tile_reps">{svc_vals[1]}/{svc_vals[0]} ready</span>
-                  </div>
-                  <div className="tile_status">{status_txt}</div>
-                  <div className="cpu_track" aria-hidden="true">
-                    <div className={svc_vals[2] >= 0.6 ? 'cpu_fill cpu_hot' : 'cpu_fill'} style={{ width: thr_pct + '%' }} />
-                  </div>
-                  <div className="fault_btns">
-                    {tile_faults[svc_name].map(([f_key, f_label]) => (
-                      <button
-                        key={f_key}
-                        type="button"
-                        className={f_key === st.ep_key ? 'fault_btn fault_on' : 'fault_btn'}
-                        aria-label={`${f_label} on ${svc_name}`}
-                        aria-pressed={f_key === st.ep_key}
-                        onClick={() => run_ep(f_key)}
-                      >
-                        {f_label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <li key={nm} className={lit ? 'stage_cell stage_lit ' + stage_cls[q] : 'stage_cell'} aria-current={lit ? 'step' : undefined}>{nm}</li>
               )
             })}
-          </div>
-          <div className="other_svcs">
-            <span>checkout · payment · shipping · email · recommendation · ad: running, not managed by the agent</span>
-            <button type="button" className={st.ep_key === 'null' ? 'fault_btn null_on' : 'fault_btn'} aria-pressed={st.ep_key === 'null'} onClick={() => run_ep('null')}>
-              Control run: inject nothing
-            </button>
-          </div>
-        </div>
-
-        <div className="console_body">
-          <div className="chart_side">
-            <div className="small_head"><span>server-side p95 latency · log scale</span><span>t = {shown_n * 20} s</span></div>
-            <div className="bar_chart" role="img" aria-label={`p95 latency per 20 second tick, currently ${cur[2]} ms`}>
-              <div className="sla_line" aria-hidden="true" />
-              <span className="sla_lbl" aria-hidden="true">SLA 70 ms</span>
-              {bar_list.map((b, i) =>
-                b ? (
-                  <div
-                    key={i}
-                    className={'lat_bar' + (b.is_ok ? '' : ' lat_bad') + (b.is_lead ? ' lat_lead' : '') + (b.is_inj ? ' lat_inj' : '')}
-                    style={{ height: b.h_pct + '%' }}
-                  />
-                ) : (
-                  <div key={i} className="lat_bar lat_empty" />
-                )
-              )}
-            </div>
-            <div className="read_grid">
-              <div className="read_box"><div className="read_k">p95</div><div className="read_v">{cur[2].toLocaleString('en-US')} ms</div></div>
-              <div className="read_box"><div className="read_k">failed</div><div className="read_v">{Math.round(cur[3] * 1000) / 10}%</div></div>
-              <div className="read_box"><div className="read_k">requests/s</div><div className="read_v">{cur[4]}</div></div>
-            </div>
-          </div>
-
-          <div className="log_side">
-            <div className="small_head"><span>event stream · one tick = 20 s, replayed fast</span></div>
-            <div className="log_list" aria-live="polite">
-              {log_lines.map((ln, i) => (
-                <div key={st.ep_key + i} className="log_line">
-                  <span className="log_ts">{ln.ts}</span>
-                  <span className={'log_src src_' + ln.src}>{ln.src}</span>
-                  <span className="log_msg">{ln.msg}</span>
-                </div>
-              ))}
-            </div>
-            {is_done && <p className={sc.is_miss ? 'verdict_box verdict_miss' : 'verdict_box'}>{sc.verdict}</p>}
-          </div>
-        </div>
-
-        <ol className="stage_strip">
-          {stage_names.map((nm, q) => {
-            const lit = q === stage_n || (stage_n === 2 && q === 3)
-            return (
-              <li key={nm} className={lit ? 'stage_cell ' + stage_cls[q] : 'stage_cell'}>
-                <span className="stage_n">0{q + 1}</span>
-                {nm}
-              </li>
-            )
-          })}
-        </ol>
-      </div>
-      <p className="fine_print">Every number above is a recorded tick from the main evaluation on the live testbed, not a simulation. The full simulator is coming soon.</p>
-
-      <div className="two_col">
-        <div className="reveal_up">
-          <h3 className="mono_h">// how it works</h3>
-          <p className="body_txt">Locust drives steady load against Google's Online Boutique on K3s, and four fault types hit it: a bad deploy that slows the product catalog, a Chaos Mesh CPU stress on one pod, a service scaled to zero, and a 2.5–3× traffic surge. Every 20 seconds, Prometheus telemetry becomes a 36-value observation in a Gymnasium environment; the agent never sees which fault was injected. A masked Soft Actor-Critic agent with Prioritized Experience Replay, warm-started from runbook transitions, picks one of 12 actions: restart, scale or restore one of four services, or do nothing. It runs as a two-node lab: cluster on one machine, load and agent on another.</p>
-        </div>
-        <div className="reveal_up">
-          <h3 className="mono_h">// my role</h3>
-          <p className="body_txt">Set the system architecture and non-negotiable design constraints across the RL, infrastructure, observability and testing workstreams; led integration of the cluster-to-agent bridge.</p>
-          <div className="tag_row">
-            {capstone_stack.map((t) => <span key={t} className="tag_chip">{t}</span>)}
-          </div>
-          <a href={team_repo} className="text_link">View the team repo →</a>
+          </ol>
+          {is_done && <p className={sc.is_miss ? 'verdict verdict_miss' : 'verdict'}>{sc.verdict}</p>}
         </div>
       </div>
-    </section>
+      <p className="fine_print">Every number here is a recorded 20-second tick from the main evaluation on the live testbed, replayed faster, not a simulation. The full simulator is coming soon.</p>
+    </div>
   )
 }

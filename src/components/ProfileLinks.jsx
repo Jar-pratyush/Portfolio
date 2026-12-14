@@ -1,17 +1,19 @@
 import { profile_links } from '../data/content.js'
 
+const comma_list = (s) => s.split(' · ').join(', ')
+
 export default function ProfileLinks() {
   return (
-    <section id="profiles" className="sec_block">
-      <h2 className="sec_title reveal_up">Endpoints</h2>
-      <div className="prof_grid">
+    <section id="profiles" className="sec_block" aria-labelledby="profiles_title">
+      <h2 id="profiles_title" className="sec_title">Elsewhere</h2>
+      <ul className="prof_list">
         {profile_links.map((p) => (
-          <a key={p.name} href={p.url} className="prof_card reveal_up">
-            <span className="prof_name">{p.name} ↗</span>
-            <span className="prof_txt">{p.text}</span>
-          </a>
+          <li key={p.name}>
+            <a href={p.url}>{p.name}</a>
+            <span>{comma_list(p.text)}</span>
+          </li>
         ))}
-      </div>
+      </ul>
     </section>
   )
 }
